@@ -1,0 +1,11 @@
+node_modules
+.next
+.git
+.env
+.env.local
+__tests__
+docs
+*.md
+
+# Separate Python service, never part of the app image.
+follow-welcome/
