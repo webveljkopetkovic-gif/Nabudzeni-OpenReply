@@ -44,7 +44,7 @@ Ono što je novo u odnosu na original:
 `render.yaml` pravi jedan besplatan web servis u kome rade i web i worker (`scripts/start-all.sh`), plus besplatan Redis. Baza je Neon (besplatno), jer Render-ova besplatna baza ističe posle 30 dana.
 
 1. Na Render-u: New, Blueprint, izaberi ovaj repo. Upiši `DATABASE_URL` (Neon, direktna adresa bez `-pooler`), `ENCRYPTION_KEY` (`node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`), Meta ključeve i mejl za login (`EMAIL_SERVER`, `EMAIL_FROM`, `ALLOWED_EMAILS`).
-2. Na cron-job.org napravi pozive sa zaglavljem `Authorization: Bearer <CRON_SECRET>`: `/api/cron/attach-next-reel` na 5 minuta (ovo i drži servis budnim), a `/api/cron/refresh-tokens`, `/api/cron/snapshot-followers` i `/api/cron/cleanup` jednom dnevno.
+2. Cron pozive i buđenje servis radi sam (`scripts/start-all.sh`): na svakih 5 minuta poziva `/api/cron/attach-next-reel` i sopstvenu javnu adresu, da ne zaspi, a jednom dnevno osvežava tokene i čisti stare podatke. Spoljni cron servis nije potreban.
 3. U Meta aplikaciji webhook i OAuth redirect na adresu servisa (`https://<servis>.onrender.com/api/webhook` i `/api/instagram/callback`).
 
 Ograničenja: 512 MB memorije (web i worker zajedno troše oko 400 MB u mirovanju), 750 besplatnih sati mesečno po Render nalogu (tačno za jedan servis), a Redis je samo u memoriji, pa poruke koje čekaju u redu propadaju pri restartu.

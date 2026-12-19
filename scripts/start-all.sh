@@ -17,11 +17,39 @@ web=$!
 node --import tsx worker/dm-worker.ts &
 worker=$!
 
-trap 'kill "$web" "$worker" 2>/dev/null' TERM INT
+# On Render there is no scheduler and a free service sleeps after 15 minutes
+# without inbound traffic, so run the cron routes from here and call our own
+# public URL to stay awake. shortcut: daily jobs run at 05 UTC only if the
+# service is up during that hour.
+cron_loop() {
+  base="http://localhost:${PORT:-3000}"
+  secret="${CRON_SECRET:-${NEXTAUTH_SECRET:-}}"
+  last_daily=""
+  while sleep "${CRON_INTERVAL_SECONDS:-300}"; do
+    curl -fsS -m 120 -H "Authorization: Bearer $secret" "$base/api/cron/attach-next-reel" >/dev/null \
+      || echo "[cron] attach-next-reel failed" >&2
+    curl -sS -m 60 -o /dev/null "$RENDER_EXTERNAL_URL/api/health" || true
+    today=$(date -u +%F)
+    if [ "$(date -u +%H)" = "05" ] && [ "$last_daily" != "$today" ]; then
+      last_daily=$today
+      for route in refresh-tokens snapshot-followers cleanup; do
+        curl -fsS -m 180 -H "Authorization: Bearer $secret" "$base/api/cron/$route" >/dev/null \
+          || echo "[cron] $route failed" >&2
+      done
+    fi
+  done
+}
+cron=""
+if [ -n "${RENDER_EXTERNAL_URL:-}" ]; then
+  cron_loop &
+  cron=$!
+fi
+
+trap 'kill "$web" "$worker" $cron 2>/dev/null' TERM INT
 
 wait -n "$web" "$worker"
 code=$?
 echo "[start-all] web or worker stopped (exit $code), stopping both" >&2
-kill "$web" "$worker" 2>/dev/null
-wait
+kill "$web" "$worker" $cron 2>/dev/null
+wait "$web" "$worker" 2>/dev/null
 exit "$(( code == 0 ? 1 : code ))"
