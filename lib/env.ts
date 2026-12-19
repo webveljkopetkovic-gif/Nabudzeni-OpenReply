@@ -19,7 +19,9 @@ export function getBaseUrl(): string {
 }
 
 export function getEncryptionKeyHex(): string {
-  const value = readEnv("ENCRYPTION_KEY");
+  // Trimmed: a key pasted into a host's dashboard often carries a stray space
+  // or newline, which is otherwise reported as a malformed key.
+  const value = readEnv("ENCRYPTION_KEY").trim();
   if (!HEX_32_BYTE.test(value)) {
     throw new Error("ENCRYPTION_KEY must be a 32-byte hex string");
   }
@@ -52,7 +54,7 @@ export function getMissingInstagramOAuthEnv(): string[] {
     if (!value) return true;
     // A malformed key fails later inside encryptToken, after the user has
     // already round-tripped through Meta — catch the bad format here instead.
-    return name === "ENCRYPTION_KEY" && !HEX_32_BYTE.test(value);
+    return name === "ENCRYPTION_KEY" && !HEX_32_BYTE.test(value.trim());
   });
 }
 

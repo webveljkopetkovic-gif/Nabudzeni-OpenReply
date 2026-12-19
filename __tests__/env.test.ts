@@ -26,6 +26,11 @@ describe("environment helpers", () => {
     );
   });
 
+  it("accepts an encryption key pasted with stray whitespace", () => {
+    vi.stubEnv("ENCRYPTION_KEY", `  ${"a".repeat(64)} \n`);
+    expect(getEncryptionKeyHex()).toBe("a".repeat(64));
+  });
+
   it("defaults Meta Graph API version in one place", () => {
     expect(getMetaGraphApiVersion()).toBe("v25.0");
     vi.stubEnv("META_GRAPH_API_VERSION", "v26.0");
