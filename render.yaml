@@ -1,0 +1,51 @@
+# Free Render setup: one web service running both the web app and the DM
+# worker (scripts/start-all.sh), plus a free Key Value for the queue.
+# Postgres comes from Neon (Render's free database expires after 30 days).
+services:
+  - type: web
+    name: openreply
+    runtime: node
+    plan: free
+    region: frankfurt
+    buildCommand: npm ci && npm run build
+    startCommand: npm run start:all
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: openreply-redis
+          property: connectionString
+      - key: NEXTAUTH_SECRET
+        generateValue: true
+      - key: CRON_SECRET
+        generateValue: true
+      - key: WEBHOOK_VERIFY_TOKEN
+        generateValue: true
+      - key: COMMENT_DM_MAX_PER_HOUR
+        value: "90"
+      - key: META_GRAPH_API_VERSION
+        value: v25.0
+      - key: DATABASE_URL
+        sync: false
+      - key: ENCRYPTION_KEY
+        sync: false
+      - key: INSTAGRAM_APP_ID
+        sync: false
+      - key: INSTAGRAM_APP_SECRET
+        sync: false
+      - key: FACEBOOK_APP_SECRET
+        sync: false
+      - key: EMAIL_SERVER
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
+      - key: ALLOWED_EMAILS
+        sync: false
+  - type: keyvalue
+    name: openreply-redis
+    plan: free
+    region: frankfurt
+    maxmemoryPolicy: noeviction
+    ipAllowList: []
