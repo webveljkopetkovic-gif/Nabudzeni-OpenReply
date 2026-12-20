@@ -301,3 +301,38 @@ describe("matchKeywords — diacritics", () => {
     expect(matchKeywords("иод", ["йод"], true).matched).toBe(false);
   });
 });
+
+describe("matchKeywords - tolerant matching for real comments (Serbian)", () => {
+  const kws = ["saradnja", "jetra", "info", "dm", "protokol", "anksioznost", "pomoć"];
+  const hit = (text: string) => matchKeywords(text, kws, true);
+
+  it("matches the keyword glued to emoji", () => {
+    expect(hit("Saradnja❤️❤️").matchedKeyword).toBe("saradnja");
+    expect(hit("SARADNJAAA 🙏🏻").matchedKeyword).toBe("saradnja");
+  });
+
+  it("matches stretched words with repeated letters", () => {
+    expect(hit("saradnjaa").matchedKeyword).toBe("saradnja");
+    expect(hit("jetraaa").matchedKeyword).toBe("jetra");
+    expect(hit("infooo").matchedKeyword).toBe("info");
+  });
+
+  it("matches grammatical endings on keywords of 5+ letters", () => {
+    expect(hit("želim saradnju").matchedKeyword).toBe("saradnja");
+    expect(hit("jetri").matchedKeyword).toBe("jetra");
+    expect(hit("protokola").matchedKeyword).toBe("protokol");
+    expect(hit("anksioznosti").matchedKeyword).toBe("anksioznost");
+    expect(hit("pomoci").matchedKeyword).toBe("pomoć");
+  });
+
+  it("matches one typo on keywords of 7+ letters", () => {
+    expect(hit("sardanja").matchedKeyword).toBe("saradnja");
+    expect(hit("protkol").matchedKeyword).toBe("protokol");
+  });
+
+  it("does not fire on unrelated words", () => {
+    for (const text of ["dmitar", "informacije", "hvala", "sarma", "prototip", "jetrapan", "protokolisanje", "super video"]) {
+      expect(hit(text).matched).toBe(false);
+    }
+  });
+});

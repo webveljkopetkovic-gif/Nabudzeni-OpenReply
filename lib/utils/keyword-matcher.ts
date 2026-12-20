@@ -156,6 +156,97 @@ export function foldDiacritics(text: string): string {
 }
 
 /**
+ * Tolerant whole-word matching for real-world comments (added for Serbian).
+ *
+ * People rarely type the keyword exactly: "saradnjaa", "SARADNJAAA", "saradnju",
+ * "jetri", "protokola", "sardanja". After the exact whole-word check fails,
+ * each word of the comment gets three more chances against a single-word
+ * keyword:
+ *   1. Repeated letters are collapsed on both sides ("saradnjaaa" = "saradnja").
+ *   2. Keywords of 5+ letters accept a grammatical ending: the word may start
+ *      with the keyword (or the keyword minus its final vowel) followed by at
+ *      most 3 more letters ("saradnju", "jetri", "protokolom", "pomoci").
+ *   3. Keywords of 7+ letters accept one typo: one letter missing, added,
+ *      changed, or two neighbours swapped ("sardanja", "protkol").
+ * Keywords of 4 letters or fewer ("dm", "info", "link") only get rule 1, so
+ * short keywords never fire inside longer, unrelated words.
+ */
+const FUZZY_SUFFIX_MIN_LENGTH = 5;
+const FUZZY_SUFFIX_MAX_EXTRA = 3;
+const FUZZY_TYPO_MIN_LENGTH = 7;
+
+function collapseRepeatedLetters(value: string): string {
+  return value.replace(/(\p{L})\1+/gu, "$1");
+}
+
+function keywordStem(keyword: string): string {
+  return keyword.length >= FUZZY_SUFFIX_MIN_LENGTH && /[aeiou]$/.test(keyword)
+    ? keyword.slice(0, -1)
+    : keyword;
+}
+
+/** True when `a` and `b` differ by at most one edit (incl. one adjacent swap). */
+function withinOneEdit(a: string, b: string): boolean {
+  if (a === b) return true;
+  const la = a.length;
+  const lb = b.length;
+  if (Math.abs(la - lb) > 1) return false;
+  if (la === lb) {
+    const diffs: number[] = [];
+    for (let i = 0; i < la; i++) {
+      if (a[i] !== b[i]) {
+        diffs.push(i);
+        if (diffs.length > 2) return false;
+      }
+    }
+    if (diffs.length === 1) return true;
+    return (
+      diffs.length === 2 &&
+      diffs[1] === diffs[0] + 1 &&
+      a[diffs[0]] === b[diffs[1]] &&
+      a[diffs[1]] === b[diffs[0]]
+    );
+  }
+  const [shorter, longer] = la < lb ? [a, b] : [b, a];
+  let i = 0;
+  let j = 0;
+  let skipped = false;
+  while (i < shorter.length && j < longer.length) {
+    if (shorter[i] === longer[j]) {
+      i++;
+      j++;
+    } else {
+      if (skipped) return false;
+      skipped = true;
+      j++;
+    }
+  }
+  return true;
+}
+
+function fuzzyWordMatch(text: string, keyword: string): boolean {
+  if (!keyword || /\s/.test(keyword)) return false;
+  const key = collapseRepeatedLetters(keyword);
+  const stem = keywordStem(key);
+  for (const rawWord of text.split(" ")) {
+    if (!rawWord) continue;
+    const word = collapseRepeatedLetters(rawWord);
+    if (word === key) return true;
+    if (
+      key.length >= FUZZY_SUFFIX_MIN_LENGTH &&
+      word.startsWith(stem) &&
+      word.length - stem.length <= FUZZY_SUFFIX_MAX_EXTRA
+    ) {
+      return true;
+    }
+    if (key.length >= FUZZY_TYPO_MIN_LENGTH && withinOneEdit(word, key)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
  * Check if a comment text matches any of the given keywords.
  *
  * Both sides are stripped of special characters and folded for Latin
@@ -215,6 +306,9 @@ export function matchKeywords(
         "iu"
       );
       if (regex.test(compareText)) {
+        return { matched: true, matchedKeyword: keyword };
+      }
+      if (!numericLike && fuzzyWordMatch(compareText, compareKeyword)) {
         return { matched: true, matchedKeyword: keyword };
       }
     } else {
