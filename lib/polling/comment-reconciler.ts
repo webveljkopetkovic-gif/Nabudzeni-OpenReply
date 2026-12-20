@@ -259,9 +259,13 @@ async function sweepCampaign({
       continue;
     }
 
-    // Keep only comments that (a) aren't the account's own, (b) match the
-    // keyword, and (c) have no reply from the account owner yet.
-    const needsAction = comments.filter((c) => {
+    // Keep only comments that (a) aren't the account's own and (b) match the
+    // keyword. A comment the account owner already replied to is normally
+    // done (the reply may be a person's), except when that reply is our own
+    // public reply and this campaign still owes the DM: a send that was paced,
+    // then dropped (e.g. the campaign was paused mid-queue), would otherwise
+    // never be retried, leaving "check your inbox" under the comment with no DM.
+    const matchedComments = comments.filter((c) => {
       const authorId = c.from?.id;
       if (!authorId || authorId === account.instagramId) return false;
 
@@ -274,17 +278,17 @@ async function sweepCampaign({
           ).matched;
       if (!matched) return false;
       stat.matched += 1;
-
-      const ownerReplied = (c.replies?.data ?? []).some(
-        (r) => r.from?.id === account.instagramId
-      );
-      if (ownerReplied) {
-        stat.alreadyReplied += 1;
-        return false;
-      }
       return true;
     });
-    if (needsAction.length === 0) continue;
+    if (matchedComments.length === 0) continue;
+
+    const ownerRepliedIds = new Set(
+      matchedComments
+        .filter((c) =>
+          (c.replies?.data ?? []).some((r) => r.from?.id === account.instagramId)
+        )
+        .map((c) => c.id)
+    );
 
     // Second guard against races: skip comments this campaign has already fully
     // handled. "Fully handled" depends on the campaign: if it posts a public
@@ -295,7 +299,7 @@ async function sweepCampaign({
     const logs = await prisma.dmLog.findMany({
       where: {
         automationId: automation.id,
-        commentId: { in: needsAction.map((c) => c.id) },
+        commentId: { in: matchedComments.map((c) => c.id) },
       },
       select: {
         commentId: true, status: true, attempts: true, errorMessage: true,
@@ -303,6 +307,24 @@ async function sweepCampaign({
         publicReplyDeliveryUnconfirmed: true,
       },
     });
+    const dmOwedIds = new Set(
+      logs
+        .filter((log) =>
+          ownerRepliedIds.has(log.commentId) &&
+          log.publicReplySentAt !== null &&
+          (log.status === "PENDING" || log.status === "FAILED") &&
+          !log.dmDeliveryUnconfirmed &&
+          log.attempts < MAX_COMMENT_SEND_ATTEMPTS &&
+          !(log.status === "FAILED" && hasLegacyUnconfirmedDelivery(log.errorMessage))
+        )
+        .map((log) => log.commentId)
+    );
+    const needsAction = matchedComments.filter(
+      (c) => !ownerRepliedIds.has(c.id) || dmOwedIds.has(c.id)
+    );
+    stat.alreadyReplied += matchedComments.length - needsAction.length;
+    if (needsAction.length === 0) continue;
+
     const handledSet = new Set(logs.filter((log) => {
       const dmStopped = log.status === "SENT" || log.status === "SKIPPED_PLAN_LIMIT" ||
         log.dmDeliveryUnconfirmed || log.attempts >= MAX_COMMENT_SEND_ATTEMPTS ||

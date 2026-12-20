@@ -206,3 +206,59 @@ describe("reading only posts that changed", () => {
     expect(queueAdd).toHaveBeenCalledTimes(2);
   });
 });
+
+describe("comment polling finishes a DM it still owes under its own reply", () => {
+  const ownerReply = { data: [{ id: "reply", from: { id: "owner" } }] };
+
+  beforeEach(() => {
+    queueAdd.mockReset();
+    mockPrisma.operationalEvent.create.mockResolvedValue({});
+    mockPrisma.$queryRaw.mockResolvedValue([]);
+    mockPrisma.automation.findMany.mockResolvedValue([
+      {
+        id: "campaign-owed",
+        name: "Campaign",
+        workspaceId: "workspace",
+        postId: "post-owed",
+        matchAnyWord: false,
+        keywords: ["AI"],
+        publicReplyEnabled: true,
+        instagramAccount: {
+          id: "connection",
+          instagramId: "owner",
+          provider: "META",
+          accessToken: "test",
+        },
+      },
+    ]);
+    readComments.mockResolvedValue([
+      {
+        id: "replied",
+        text: "AI",
+        from: { id: "reader" },
+        timestamp: new Date().toISOString(),
+        replies: ownerReply,
+      },
+    ]);
+  });
+
+  it("resumes the DM when our public reply landed but the DM is still pending", async () => {
+    mockPrisma.dmLog.findMany.mockResolvedValue([
+      { commentId: "replied", status: "PENDING", attempts: 0, publicReplySentAt: new Date(), dmDeliveryUnconfirmed: false },
+    ]);
+    await reconcileComments();
+    expect(queueAdd).toHaveBeenCalledTimes(1);
+    expect(queueAdd.mock.calls[0][1].commentId).toBe("replied");
+  });
+
+  it.each([
+    { label: "a person replied (no log)", logs: [] },
+    { label: "the DM was sent", logs: [{ commentId: "replied", status: "SENT", attempts: 1, publicReplySentAt: new Date(), dmDeliveryUnconfirmed: false }] },
+    { label: "no public reply of ours", logs: [{ commentId: "replied", status: "PENDING", attempts: 0, publicReplySentAt: null, dmDeliveryUnconfirmed: false }] },
+    { label: "out of send attempts", logs: [{ commentId: "replied", status: "FAILED", attempts: 3, publicReplySentAt: new Date(), dmDeliveryUnconfirmed: false }] },
+  ])("leaves an owner-replied comment alone when $label", async ({ logs }) => {
+    mockPrisma.dmLog.findMany.mockResolvedValue(logs);
+    await reconcileComments();
+    expect(queueAdd).not.toHaveBeenCalled();
+  });
+});
